@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snap Slides</title>
+<style>
+  :root { --a: #8b5cf6; --b: #ec4899; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font-family: system-ui, sans-serif; color: #fff; text-align: center;
+         background: radial-gradient(circle at 15% 10%, #3b1d70, transparent 45%),
+                     radial-gradient(circle at 90% 90%, #6d1b52, transparent 45%), #0d0b1f; }
+  header { padding: 20px 12px 8px; }
+  h1 { margin: 0; font-size: 2.4rem; background: linear-gradient(90deg, #c4b5fd, #f9a8d4);
+       -webkit-background-clip: text; background-clip: text; color: transparent; }
+  header p { margin: 4px 0; opacity: .75; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; align-items: center;
+              width: fit-content; max-width: 95%; margin: 10px auto; padding: 10px 16px;
+              background: #ffffff14; border: 1px solid #ffffff26; border-radius: 40px; }
+  button, .file { padding: 10px 18px; border: 0; border-radius: 30px; font: inherit; color: #fff; cursor: pointer;
+                  background: linear-gradient(90deg, var(--a), var(--b)); transition: transform .15s; }
+  button:hover, .file:hover { transform: translateY(-2px); }
+  #file { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  #file:focus-visible + .file { outline: 2px solid #fff; }
+  .themes button { width: 26px; height: 26px; padding: 0; border: 2px solid #fff8; }
+  #status { min-height: 1.4em; opacity: .85; }
+  #stage { position: relative; width: min(1100px, 94%); height: 62vh; margin: 8px auto 24px; overflow: hidden;
+           display: flex; align-items: center; justify-content: center; border-radius: 24px;
+           background: linear-gradient(135deg, var(--a), var(--b)); box-shadow: 0 24px 60px #0009; }
+  #stage:fullscreen { width: 100%; height: 100vh; margin: 0; border-radius: 0; }
+  #stage.flash { animation: flash .5s; }
+  @keyframes flash { 50% { filter: brightness(1.35); } }
+  canvas { max-width: 92%; max-height: 90%; border-radius: 12px; box-shadow: 0 16px 50px #0008; }
+  canvas[width="0"] { display: none; }
+  #empty { font-size: 1.3rem; padding: 20px; }
+  #empty span { display: block; font-size: 4rem; }
+  #stage.loaded #empty { display: none; }
+  #bar { position: absolute; left: 0; bottom: 0; height: 6px; width: 0; background: #fff; transition: width .35s; }
+  canvas.change { animation: slideIn .45s ease; }
+  @keyframes slideIn { from { opacity: 0; transform: translateX(60px) scale(.94); } to { opacity: 1; transform: none; } }
+  #wrap { position: relative; line-height: 0; }
+  #wrap canvas { max-width: min(1040px, 88vw); max-height: 56vh; }
+  #stage:fullscreen canvas { max-width: 94vw; max-height: 92vh; }
+  .box { position: absolute; width: 40%; line-height: 1.3; text-align: left; color: #111; background: #fff;
+         border: 2px solid var(--a); border-radius: 6px; }
+  .box .text { padding: .3em .5em; outline: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .box button { position: absolute; top: -13px; width: 24px; height: 24px; padding: 0; font-size: 12px; line-height: 1; }
+  .box .move { left: -13px; cursor: move; touch-action: none; }
+  .box .close { right: -13px; }
+  #stage:fullscreen .box { border-color: transparent; }
+  #stage:fullscreen .box button { display: none; }
+  #wrap.hide .box { display: none; }
+  select { padding: 8px 12px; border-radius: 20px; border: 0; font: inherit; }
+  #thumbs { display: flex; gap: 10px; justify-content: safe center; overflow-x: auto; width: 94%; margin: -12px auto 20px; padding: 6px; }
+  #thumbs canvas { height: 68px; cursor: pointer; opacity: .55; border: 2px solid transparent; border-radius: 6px; flex: none; }
+  #thumbs canvas.active { opacity: 1; border-color: #fff; }
+  #dot { position: absolute; display: none; width: 16px; height: 16px; margin: -8px; border-radius: 50%;
+         background: #f00; box-shadow: 0 0 16px 6px #f008; pointer-events: none; z-index: 2; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>✨ Snap Slides</h1>
+    <p>Upload your PDF, then present it with a snap of your fingers.</p>
+  </header>
+  <div class="controls">
+    <input type="file" id="file" accept="application/pdf"><label class="file" for="file">📄 Choose PDF</label>
+    <button id="mic">🎤 Start snap control</button>
+    <label>Sensitivity <input type="range" id="sensitivity" min="1" max="10" value="5"></label>
+    <button id="prev" aria-label="Previous slide">◀</button>
+    <span id="count">0 / 0</span>
+    <button id="next" aria-label="Next slide">▶</button>
+    <button id="full">⛶ Full screen</button>
+    <button id="add">➕ Add frame</button>
+    <button id="toggle">🙈 Hide frames</button>
+    <button id="save">⬇️ Download PDF</button>
+    <select id="design" aria-label="Slide design">
+      <option value="cards" selected>Design: Visual cards</option>
+      <option value="none">Design: Original</option>
+      <option value="corporate">Design: Corporate</option>
+      <option value="elegant">Design: Elegant</option>
+      <option value="modern">Design: Modern</option>
+    </select>
+    <button id="laser">🔴 Laser pointer</button>
+    <span class="themes">
+      <button data-a="#8b5cf6" data-b="#ec4899" style="--a:#8b5cf6;--b:#ec4899" aria-label="Purple theme"></button>
+      <button data-a="#0ea5e9" data-b="#10b981" style="--a:#0ea5e9;--b:#10b981" aria-label="Ocean theme"></button>
+      <button data-a="#f97316" data-b="#e11d48" style="--a:#f97316;--b:#e11d48" aria-label="Sunset theme"></button>
+    </span>
+  </div>
+  <p id="status">Choose a PDF to begin.</p>
+  <div id="stage">
+    <div id="empty"><span>🫰</span>Your slides will appear here</div>
+    <div id="wrap"><canvas id="slide" width="0" height="0"></canvas></div>
+    <div id="bar"></div>
+    <div id="dot"></div>
+  </div>
+  <div id="thumbs"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js"></script>
+<script type="module">
+import * as pdfjs from "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs";
+pdfjs.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs";
+
+const $ = id => document.getElementById(id);
+const canvas = $("slide");
+let shown = 0, lines = 0;                 // cards visible now, cards on this page
+let pdf = null, page = 1, task = null, request = 0, listening = false;
+
+// ---------- Part 1: show the PDF ----------
+$("file").onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+    page = 1;
+    shown = 0;
+    frames = {};                          // new PDF, no frames yet
+    await show();
+    makeThumbs();
+    $("status").textContent = "PDF loaded. Use the arrow keys, or start snap control.";
+  } catch (err) {
+    $("status").textContent = "Could not open this PDF: " + err.message;
+  }
+};
+
+async function show() {
+  if (!pdf) return;
+  const mine = ++request;                 // ignore older, slower requests
+  const p = await pdf.getPage(page);
+  if (mine !== request) return;
+  if (task) task.cancel();
+  const size = p.getViewport({ scale: 1 });
+  const scale = Math.min(screen.width / size.width, screen.height / size.height) * (window.devicePixelRatio || 1);
+  const viewport = p.getViewport({ scale });
+  const off = document.createElement("canvas");
+  off.width = viewport.width;
+  off.height = viewport.height;
+  task = p.render({ canvasContext: off.getContext("2d"), viewport });
+  try { await task.promise; }
+  catch (err) { if (err.name === "RenderingCancelledException") return; throw err; }
+  if (mine !== request) return;
+  canvas.width = off.width;
+  canvas.height = off.height;
+  const content = await readText(p);
+  if (mine !== request) return;
+  lines = $("design").value === "cards" && content ? content.points.length : 0;
+  decorate(canvas.getContext("2d"), off, page, content, shown);
+  if (canvas.dataset.page !== String(page)) canvas.classList.remove("change");
+  canvas.dataset.page = page;
+  void canvas.offsetWidth;                // restart the animation
+  canvas.classList.add("change");
+  $("stage").classList.add("loaded");
+  $("bar").style.width = (page / pdf.numPages * 100) + "%";
+  drawFrames();
+  $("count").textContent = page + " / " + pdf.numPages;
+  markThumb();
+}
+
+function go(step) {
+  if (!pdf) return;
+  if (step > 0 && shown < lines) { shown++; show(); return; }        // next card first
+  const target = Math.min(Math.max(page + step, 1), pdf.numPages);
+  if (target !== page) {
+    page = target;
+    shown = step > 0 ? 0 : Infinity;
+    lines = 0;
+    show();
+  }
+}
+
+$("next").onclick = () => go(1);
+$("prev").onclick = () => go(-1);
+$("full").onclick = () => $("stage").requestFullscreen();
+document.addEventListener("keydown", e => {
+  if (e.target.type === "range" || e.target.tagName === "SELECT" || e.target.isContentEditable) return;
+  if (e.key === "ArrowRight") go(1);
+  if (e.key === "ArrowLeft") go(-1);
+});
+
+document.querySelectorAll(".themes button").forEach(button => {
+  button.onclick = () => {
+    document.documentElement.style.setProperty("--a", button.dataset.a);
+    document.documentElement.style.setProperty("--b", button.dataset.b);
+    show();                               // redraw the Modern design in the new colours
+  };
+});
+
+// ---------- Editing: text frames ----------
+let frames = {};                          // page number -> list of frames
+const wrap = $("wrap");
+
+function drawFrames() {
+  wrap.querySelectorAll(".box").forEach(box => box.remove());
+  for (const f of frames[page] || []) {
+    const box = document.createElement("div");
+    box.className = "box";
+    box.innerHTML = '<button class="move" aria-label="Move frame">✥</button><button class="close" aria-label="Close frame">✕</button><div class="text" contenteditable="plaintext-only"></div>';
+    const text = box.querySelector(".text");
+    const place = () => { box.style.left = f.x * 100 + "%"; box.style.top = f.y * 100 + "%"; };
+    place();
+    text.textContent = f.text;
+    text.oninput = () => f.text = text.innerText;
+    box.querySelector(".close").onclick = () => {
+      frames[page].splice(frames[page].indexOf(f), 1);
+      drawFrames();
+    };
+    const move = box.querySelector(".move");
+    move.onpointerdown = e => {
+      move.setPointerCapture(e.pointerId);
+      const area = wrap.getBoundingClientRect();
+      const dx = e.clientX - f.x * area.width, dy = e.clientY - f.y * area.height;
+      move.onpointermove = m => {
+        f.x = Math.min(Math.max((m.clientX - dx) / area.width, 0), 0.6);
+        f.y = Math.min(Math.max((m.clientY - dy) / area.height, 0), 0.9);
+        place();
+      };
+      move.onpointerup = move.onpointercancel = () => move.onpointermove = null;
+    };
+    wrap.append(box);
+  }
+  sizeText();
+}
+
+// text size follows the slide size
+function sizeText() {
+  wrap.querySelectorAll(".box").forEach(b => b.style.fontSize = canvas.clientHeight * 0.05 + "px");
+}
+new ResizeObserver(sizeText).observe(canvas);
+
+$("add").onclick = () => {
+  if (!pdf) return;
+  (frames[page] ||= []).push({ x: 0.3, y: 0.4, text: "Type here" });
+  wrap.classList.remove("hide");
+  $("toggle").textContent = "🙈 Hide frames";
+  drawFrames();
+};
+$("toggle").onclick = () => {
+  const hidden = wrap.classList.toggle("hide");
+  $("toggle").textContent = hidden ? "👁️ Show frames" : "🙈 Hide frames";
+  sizeText();
+};
+
+// ---------- Download the edited PDF ----------
+$("save").onclick = async () => {
+  if (!pdf) return;
+  $("status").textContent = "Preparing your PDF...";
+  try {
+    let doc;
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const p = await pdf.getPage(n);
+      const size = p.getViewport({ scale: 1 });
+      const viewport = p.getViewport({ scale: 2 });
+      const out = document.createElement("canvas");
+      out.width = viewport.width;
+      out.height = viewport.height;
+      const c = out.getContext("2d");
+      const off = document.createElement("canvas");
+      off.width = out.width;
+      off.height = out.height;
+      await p.render({ canvasContext: off.getContext("2d"), viewport }).promise;
+      decorate(c, off, n, await readText(p), Infinity);
+      for (const f of frames[n] || []) drawOnCanvas(c, f, out.width, out.height);
+
+      const format = [size.width, size.height];
+      const way = size.width > size.height ? "landscape" : "portrait";
+      if (!doc) doc = new jspdf.jsPDF({ unit: "pt", format, orientation: way });
+      else doc.addPage(format, way);
+      doc.addImage(out.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, size.width, size.height);
+    }
+    doc.save("edited-slides.pdf");
+    $("status").textContent = "Downloaded edited-slides.pdf";
+  } catch (err) {
+    $("status").textContent = "Download failed: " + err.message;
+  }
+};
+
+function drawOnCanvas(c, f, W, H) {
+  const font = H * 0.05, line = font * 1.3, width = W * 0.4, pad = font * 0.5;
+  c.font = font + "px system-ui, sans-serif";
+  const lines = [];
+  for (const paragraph of f.text.replace(/\n$/, "").split("\n")) {
+    let current = "";
+    for (const letter of paragraph) {
+      if (current && c.measureText(current + letter).width > width - pad * 2) {
+        const space = current.lastIndexOf(" ");
+        lines.push(space > 0 ? current.slice(0, space) : current);
+        current = space > 0 ? current.slice(space + 1) : "";
+      }
+      current += letter;
+    }
+    lines.push(current);
+  }
+  c.fillStyle = "#fff";
+  c.fillRect(f.x * W, f.y * H, width, lines.length * line + font * 0.6);
+  c.fillStyle = "#111";
+  c.textBaseline = "middle";
+  lines.forEach((t, i) => c.fillText(t, f.x * W + pad, f.y * H + font * 0.3 + line * (i + 0.5)));
+}
+
+// ---------- Professional designs ----------
+// read the title and points from a page
+async function readText(p) {
+  const rows = [];
+  for (const item of (await p.getTextContent()).items) {
+    if (!item.str.trim()) continue;
+    const x = item.transform[4], y = item.transform[5], size = item.height;
+    let row = rows.find(r => Math.abs(r.y - y) < size * 0.5);
+    if (!row) rows.push(row = { y, size, parts: [] });
+    row.size = Math.max(row.size, size);
+    row.parts.push({ x, text: item.str });
+  }
+  if (!rows.length) return null;                        // scanned page: no text
+  rows.sort((a, b) => b.y - a.y);
+  for (const r of rows) {
+    r.text = r.parts.sort((a, b) => a.x - b.x).map(t => t.text).join(" ")
+      .replace(/\s+/g, " ").replace(/^[\s•●▪◦*-]+/, "").trim();
+  }
+  const good = rows.filter(r => r.text);
+  if (!good.length) return null;
+  const title = good.reduce((a, b) => b.size > a.size ? b : a);
+  const points = good.filter(r => r !== title).map(r => r.text);
+  return points.length > 10 ? null : { title: title.text, points };   // too much text: keep the page
+}
+
+// draw one line of text, shrinking it until it fits
+function fit(c, text, x, y, width, size, weight = "") {
+  do c.font = `${weight} ${size}px system-ui, sans-serif`;
+  while (c.measureText(text).width > width && --size > 8);
+  c.fillText(text, x, y, width);
+}
+
+function drawCards(c, W, H, content, visible, number) {
+  const style = getComputedStyle(document.documentElement);
+  const a = style.getPropertyValue("--a"), b = style.getPropertyValue("--b");
+  const back = c.createLinearGradient(0, 0, W, H);
+  back.addColorStop(0, "#0f0c29");
+  back.addColorStop(1, "#302b63");
+  c.fillStyle = back;
+  c.fillRect(0, 0, W, H);
+  const circle = (x, y, r, color, alpha) => {
+    c.globalAlpha = alpha; c.fillStyle = color;
+    c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+    c.globalAlpha = 1;
+  };
+  circle(W * 0.95, H * 0.05, H * 0.35, a, 0.3);
+  circle(W * 0.02, H * 0.98, H * 0.3, b, 0.25);
+
+  const points = content.points;
+  c.textBaseline = "middle";
+  c.fillStyle = "#fff";
+  if (!points.length) {                                 // title slide
+    c.textAlign = "center";
+    fit(c, content.title, W / 2, H * 0.47, W * 0.85, H * 0.15, "bold");
+    c.fillStyle = b;
+    c.fillRect(W * 0.4, H * 0.6, W * 0.2, H * 0.012);
+    c.textAlign = "left";
+  } else {
+    c.textAlign = "left";
+    fit(c, content.title, W * 0.07, H * 0.14, W * 0.86, H * 0.1, "bold");
+    c.fillStyle = b;
+    c.fillRect(W * 0.07, H * 0.22, W * 0.14, H * 0.012);
+    const columns = points.length > 5 ? 2 : 1;
+    const perColumn = Math.ceil(points.length / columns);
+    const width = columns === 1 ? W * 0.86 : W * 0.42;
+    const step = H * 0.66 / perColumn;
+    const height = Math.min(step * 0.82, H * 0.16);
+    points.slice(0, visible).forEach((text, i) => {
+      const x = W * 0.07 + Math.floor(i / perColumn) * W * 0.44;
+      const y = H * 0.28 + (i % perColumn) * step;
+      c.fillStyle = "#ffffff1f";
+      c.beginPath(); c.roundRect(x, y, width, height, height * 0.25); c.fill();
+      circle(x + height * 0.55, y + height / 2, height * 0.32, i % 2 ? b : a, 1);
+      c.fillStyle = "#fff";
+      c.textAlign = "center";
+      fit(c, String(i + 1), x + height * 0.55, y + height / 2, height, height * 0.35, "bold");
+      c.textAlign = "left";
+      fit(c, text, x + height * 1.1, y + height / 2, width - height * 1.3, height * 0.42);
+    });
+  }
+  c.fillStyle = "#ffffffaa";
+  c.textAlign = "right";
+  fit(c, number + " / " + pdf.numPages, W * 0.96, H * 0.96, W * 0.2, H * 0.032);
+  c.textAlign = "left";
+}
+
+function decorate(c, source, number, content, visible) {
+  const W = source.width, H = source.height;
+  const design = $("design").value;
+  if (design === "cards" && content) { drawCards(c, W, H, content, visible, number); return; }
+  if (design === "none" || design === "cards") { c.drawImage(source, 0, 0); return; }
+
+  const look = {
+    corporate: { back: ["#ffffff", "#eef2f7"], accent: "#1d4ed8", text: "#1e293b" },
+    elegant:   { back: ["#111827", "#1f2937"], accent: "#d4af37", text: "#f3f4f6" },
+    modern:    { back: [getComputedStyle(document.documentElement).getPropertyValue("--a"),
+                        getComputedStyle(document.documentElement).getPropertyValue("--b")],
+                 accent: "#ffffff", text: "#ffffff" }
+  }[design];
+
+  const g = c.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, look.back[0]);
+  g.addColorStop(1, look.back[1]);
+  c.fillStyle = g;
+  c.fillRect(0, 0, W, H);
+  c.fillStyle = look.accent;
+  c.fillRect(0, 0, W * 0.015, H);                              // side stripe
+  c.drawImage(source, W * 0.05, H * 0.03, W * 0.9, H * 0.9);   // your page, slightly smaller
+  c.fillRect(W * 0.05, H * 0.958, W * 0.12, H * 0.008);        // footer line
+  c.fillStyle = look.text;
+  c.font = H * 0.035 + "px system-ui, sans-serif";
+  c.textAlign = "right";
+  c.textBaseline = "middle";
+  c.fillText(number + " / " + pdf.numPages, W * 0.95, H * 0.965);
+  c.textAlign = "left";
+}
+$("design").onchange = () => { $("design").blur(); shown = 0; show(); };
+
+// ---------- Interactive: thumbnails and laser pointer ----------
+async function makeThumbs() {
+  const doc = pdf;
+  $("thumbs").replaceChildren();
+  for (let n = 1; n <= doc.numPages; n++) {
+    const p = await doc.getPage(n);
+    const viewport = p.getViewport({ scale: 140 / p.getViewport({ scale: 1 }).height });
+    const thumb = document.createElement("canvas");
+    thumb.width = viewport.width;
+    thumb.height = viewport.height;
+    await p.render({ canvasContext: thumb.getContext("2d"), viewport }).promise;
+    if (doc !== pdf) return;              // a new PDF was chosen
+    thumb.onclick = () => { page = n; shown = 0; show(); };
+    $("thumbs").append(thumb);
+    markThumb();
+  }
+}
+function markThumb() {
+  [...$("thumbs").children].forEach((t, i) => t.classList.toggle("active", i === page - 1));
+}
+
+let laser = false;
+$("laser").onclick = () => {
+  laser = !laser;
+  $("laser").textContent = laser ? "⚪ Laser off" : "🔴 Laser pointer";
+  $("dot").style.display = "none";
+};
+$("stage").onpointermove = e => {
+  if (!laser) return;
+  const area = $("stage").getBoundingClientRect();
+  $("dot").style.display = "block";
+  $("dot").style.left = e.clientX - area.left + "px";
+  $("dot").style.top = e.clientY - area.top + "px";
+};
+$("stage").onpointerleave = () => $("dot").style.display = "none";
+
+// ---------- Part 2: listen for a finger snap ----------
+$("mic").onclick = async () => {
+  if (listening) return;
+  listening = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    });
+    const audio = new AudioContext();
+    const analyser = audio.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0;
+    audio.createMediaStreamSource(stream).connect(analyser);
+
+    const wave = new Float32Array(analyser.fftSize);
+    const freq = new Uint8Array(analyser.frequencyBinCount);
+    const split = Math.round(1500 / (audio.sampleRate / analyser.fftSize));
+    const average = a => a.reduce((sum, v) => sum + v, 0) / a.length;
+    let background = 0.02, lastSnap = 0;
+
+    (function listen() {
+      analyser.getFloatTimeDomainData(wave);
+      analyser.getByteFrequencyData(freq);
+      let loudest = 0;
+      for (const v of wave) loudest = Math.max(loudest, Math.abs(v));
+
+      const threshold = 0.55 - $("sensitivity").value * 0.05;   // 0.50 down to 0.05
+      const sharp = average(freq.subarray(split, split * 5)) > average(freq.subarray(1, split)) * 0.8;
+      const sudden = loudest > threshold && loudest > background * 4;
+
+      if (sudden && sharp && performance.now() - lastSnap > 900) {
+        lastSnap = performance.now();
+        go(1);
+        $("stage").classList.remove("flash");
+        void $("stage").offsetWidth;
+        $("stage").classList.add("flash");
+        $("status").textContent = "Snap heard!";
+      }
+      background = background * 0.95 + loudest * 0.05;
+      requestAnimationFrame(listen);
+    })();
+
+    $("mic").textContent = "🎤 Listening...";
+    $("status").textContent = "Snap your fingers to go to the next slide.";
+  } catch (err) {
+    listening = false;
+    $("status").textContent = "Microphone not available: " + err.message;
+  }
+};
+</script>
+</body>
+</html>
