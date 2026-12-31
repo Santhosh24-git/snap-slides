@@ -5,13 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Snap Slides</title>
 <style>
-  :root { --a: #8b5cf6; --b: #ec4899; }
+  :root { --a: #2563eb; --b: #0e7490; }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; font-family: system-ui, sans-serif; color: #fff; text-align: center;
-         background: radial-gradient(circle at 15% 10%, #3b1d70, transparent 45%),
-                     radial-gradient(circle at 90% 90%, #6d1b52, transparent 45%), #0d0b1f; }
+         background:
+           linear-gradient(#ffffff0a 1px, transparent 1px) 0 0 / 40px 40px,     /* fine grid */
+           linear-gradient(90deg, #ffffff0a 1px, transparent 1px) 0 0 / 40px 40px,
+           radial-gradient(ellipse at top, #1e3a5f, #0b1220 65%) fixed; background-color: #0b1220; }
   header { padding: 20px 12px 8px; }
-  h1 { margin: 0; font-size: 2.4rem; background: linear-gradient(90deg, #c4b5fd, #f9a8d4);
+  h1 { margin: 0; font-size: 2.4rem; background: linear-gradient(90deg, #ffffff, #93c5fd);
        -webkit-background-clip: text; background-clip: text; color: transparent; }
   header p { margin: 4px 0; opacity: .75; }
   .controls { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; align-items: center;
@@ -60,7 +62,7 @@
 </head>
 <body>
   <header>
-    <h1>✨ Snap Slides</h1>
+    <h1>Snap Slides</h1>
     <p>Upload your PDF, then present it with a snap of your fingers.</p>
   </header>
   <div class="controls">
@@ -83,7 +85,7 @@
     </select>
     <button id="laser">🔴 Laser pointer</button>
     <span class="themes">
-      <button data-a="#8b5cf6" data-b="#ec4899" style="--a:#8b5cf6;--b:#ec4899" aria-label="Purple theme"></button>
+      <button data-a="#2563eb" data-b="#0e7490" style="--a:#2563eb;--b:#0e7490" aria-label="Blue theme"></button>
       <button data-a="#0ea5e9" data-b="#10b981" style="--a:#0ea5e9;--b:#10b981" aria-label="Ocean theme"></button>
       <button data-a="#f97316" data-b="#e11d48" style="--a:#f97316;--b:#e11d48" aria-label="Sunset theme"></button>
     </span>
@@ -334,8 +336,8 @@ function drawCards(c, W, H, content, visible, number) {
   const style = getComputedStyle(document.documentElement);
   const a = style.getPropertyValue("--a"), b = style.getPropertyValue("--b");
   const back = c.createLinearGradient(0, 0, W, H);
-  back.addColorStop(0, "#0f0c29");
-  back.addColorStop(1, "#302b63");
+  back.addColorStop(0, "#0b1220");
+  back.addColorStop(1, "#1e3a5f");
   c.fillStyle = back;
   c.fillRect(0, 0, W, H);
   const circle = (x, y, r, color, alpha) => {
@@ -461,36 +463,40 @@ $("mic").onclick = async () => {
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
     });
     const audio = new AudioContext();
+    await audio.resume();
+    const highpass = audio.createBiquadFilter();   // removes hum and most of your voice
+    highpass.type = "highpass";
+    highpass.frequency.value = 1500;
     const analyser = audio.createAnalyser();
     analyser.fftSize = 2048;
-    analyser.smoothingTimeConstant = 0;
-    audio.createMediaStreamSource(stream).connect(analyser);
+    audio.createMediaStreamSource(stream).connect(highpass).connect(analyser);
 
     const wave = new Float32Array(analyser.fftSize);
-    const freq = new Uint8Array(analyser.frequencyBinCount);
-    const split = Math.round(1500 / (audio.sampleRate / analyser.fftSize));
-    const average = a => a.reduce((sum, v) => sum + v, 0) / a.length;
-    let background = 0.02, lastSnap = 0;
+    let background = 0.01, lastSnap = 0;
 
     (function listen() {
       analyser.getFloatTimeDomainData(wave);
-      analyser.getByteFrequencyData(freq);
       let loudest = 0;
       for (const v of wave) loudest = Math.max(loudest, Math.abs(v));
 
-      const threshold = 0.55 - $("sensitivity").value * 0.05;   // 0.50 down to 0.05
-      const sharp = average(freq.subarray(split, split * 5)) > average(freq.subarray(1, split)) * 0.8;
-      const sudden = loudest > threshold && loudest > background * 4;
+      const threshold = 0.22 - $("sensitivity").value * 0.02;   // 0.20 down to 0.02
+      const sudden = loudest > background * 4;
+      const now = performance.now();
 
-      if (sudden && sharp && performance.now() - lastSnap > 900) {
-        lastSnap = performance.now();
-        go(1);
-        $("stage").classList.remove("flash");
-        void $("stage").offsetWidth;
-        $("stage").classList.add("flash");
-        $("status").textContent = "Snap heard!";
+      if (sudden && now - lastSnap > 700) {
+        if (loudest > threshold) {
+          lastSnap = now;
+          go(1);
+          $("status").textContent = "Snap heard!";
+          $("stage").classList.remove("flash");
+          void $("stage").offsetWidth;
+          $("stage").classList.add("flash");
+        } else if (loudest > 0.02) {
+          $("status").textContent = "Heard a soft sound. Snap louder or raise Sensitivity.";
+        }
       }
-      background = background * 0.95 + loudest * 0.05;
+      if (!sudden) background = background * 0.95 + loudest * 0.05;
+      else background = background * 0.99 + loudest * 0.01;
       requestAnimationFrame(listen);
     })();
 
