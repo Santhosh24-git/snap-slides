@@ -40,7 +40,7 @@
   #bar { position: absolute; left: 0; bottom: 0; height: 6px; width: 0; background: #fff; transition: width .35s; }
   canvas.change { animation: slideIn .45s ease; }
   @keyframes slideIn { from { opacity: 0; transform: translateX(60px) scale(.94); } to { opacity: 1; transform: none; } }
-  #wrap { position: relative; line-height: 0; }
+  #wrap { position: relative; line-height: 0; transition: transform .2s; }
   #wrap canvas { max-width: min(1040px, 88vw); max-height: 56vh; }
   #stage:fullscreen canvas { max-width: 94vw; max-height: 92vh; }
   .box { position: absolute; width: 40%; line-height: 1.3; text-align: left; color: #111; background: #fff;
@@ -58,6 +58,9 @@
   #thumbs canvas.active { opacity: 1; border-color: #fff; }
   #dot { position: absolute; display: none; width: 16px; height: 16px; margin: -8px; border-radius: 50%;
          background: #f00; box-shadow: 0 0 16px 6px #f008; pointer-events: none; z-index: 2; }
+  details { width: min(640px, 92%); margin: 0 auto; }
+  summary { cursor: pointer; padding: 8px; }
+  textarea { width: 100%; height: 190px; margin: 6px 0; padding: 12px; border-radius: 12px; border: 0; font: inherit; }
 </style>
 </head>
 <body>
@@ -72,6 +75,8 @@
     <button id="prev" aria-label="Previous slide">◀</button>
     <span id="count">0 / 0</span>
     <button id="next" aria-label="Next slide">▶</button>
+    <button id="zoomOut" aria-label="Zoom out">🔍−</button>
+    <button id="zoomIn" aria-label="Zoom in">🔍+</button>
     <button id="full">⛶ Full screen</button>
     <button id="add">➕ Add frame</button>
     <button id="toggle">🙈 Hide frames</button>
@@ -84,12 +89,18 @@
       <option value="modern">Design: Modern</option>
     </select>
     <button id="laser">🔴 Laser pointer</button>
+    <button id="savePpt">⬇️ Download PPT</button>
     <span class="themes">
       <button data-a="#2563eb" data-b="#0e7490" style="--a:#2563eb;--b:#0e7490" aria-label="Blue theme"></button>
       <button data-a="#0ea5e9" data-b="#10b981" style="--a:#0ea5e9;--b:#10b981" aria-label="Ocean theme"></button>
       <button data-a="#f97316" data-b="#e11d48" style="--a:#f97316;--b:#e11d48" aria-label="Sunset theme"></button>
     </span>
   </div>
+  <details>
+    <summary>✍️ Create slides from an outline</summary>
+    <textarea id="outline" aria-label="Outline" placeholder="Save Water&#10;- Why water matters&#10;- Where we waste it&#10;&#10;Simple Habits&#10;- Turn off the tap&#10;- Fix leaks early"></textarea>
+    <button id="create">Create slides</button>
+  </details>
   <p id="status">Choose a PDF to begin.</p>
   <div id="stage">
     <div id="empty"><span>🫰</span>Your slides will appear here</div>
@@ -100,6 +111,7 @@
   <div id="thumbs"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pptxgenjs@4.0.1/dist/pptxgen.bundle.js"></script>
 <script type="module">
 import * as pdfjs from "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs";
 pdfjs.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs";
@@ -112,18 +124,52 @@ let pdf = null, page = 1, task = null, request = 0, listening = false;
 // ---------- Part 1: show the PDF ----------
 $("file").onchange = async e => {
   const file = e.target.files[0];
-  if (!file) return;
+  if (file) await load(await file.arrayBuffer());
+};
+
+async function load(data) {
   try {
-    pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+    pdf = await pdfjs.getDocument({ data }).promise;
     page = 1;
     shown = 0;
-    frames = {};                          // new PDF, no frames yet
+    frames = {};                          // new slides, no frames yet
     await show();
     makeThumbs();
-    $("status").textContent = "PDF loaded. Use the arrow keys, or start snap control.";
+    $("status").textContent = "Slides ready. Use the arrow keys, or start snap control.";
   } catch (err) {
-    $("status").textContent = "Could not open this PDF: " + err.message;
+    $("status").textContent = "Could not open these slides: " + err.message;
   }
+}
+
+// ---------- Create slides from an outline ----------
+// A blank line starts a new slide. The first line of each block is its title.
+$("create").onclick = () => {
+  const slides = [];
+  for (const block of $("outline").value.split(/\n\s*\n/)) {
+    const [title, ...points] = block.split("\n").map(t => t.replace(/^[\s•*#-]+/, "").trim()).filter(Boolean);
+    if (!title) continue;
+    do slides.push({ title, points: points.splice(0, 8) });   // at most 8 points on a slide
+    while (points.length);
+  }
+  if (!slides.length) { $("status").textContent = "Type your outline first."; return; }
+
+  const W = 960, H = 540;                 // horizontal 16:9
+  const doc = new jspdf.jsPDF({ unit: "pt", format: [W, H], orientation: "landscape" });
+  const write = (text, y, size) => {      // one line, shrunk to fit the page
+    doc.setFontSize(size);
+    const wide = doc.getTextWidth(text);
+    if (wide > W - 120) doc.setFontSize(size * (W - 120) / wide);
+    doc.text(text, 60, y);
+    return doc.getFontSize();
+  };
+  slides.forEach((slide, i) => {
+    if (i) doc.addPage([W, H], "landscape");
+    const titleSize = write(slide.title, 90, 48);
+    slide.points.forEach((point, n) => write(point, 160 + n * 45, Math.min(24, titleSize * 0.7)));
+  });
+  $("design").value = "cards";
+  document.querySelector("details").open = false;
+  load(doc.output("arraybuffer"));
 };
 
 async function show() {
@@ -149,6 +195,7 @@ async function show() {
   lines = $("design").value === "cards" && content ? content.points.length : 0;
   decorate(canvas.getContext("2d"), off, page, content, shown);
   if (canvas.dataset.page !== String(page)) canvas.classList.remove("change");
+  if (canvas.dataset.page !== String(page)) setZoom(1);   // new page starts unzoomed
   canvas.dataset.page = page;
   void canvas.offsetWidth;                // restart the animation
   canvas.classList.add("change");
@@ -175,7 +222,7 @@ $("next").onclick = () => go(1);
 $("prev").onclick = () => go(-1);
 $("full").onclick = () => $("stage").requestFullscreen();
 document.addEventListener("keydown", e => {
-  if (e.target.type === "range" || e.target.tagName === "SELECT" || e.target.isContentEditable) return;
+  if (e.target.type === "range" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA" || e.target.isContentEditable) return;
   if (e.key === "ArrowRight") go(1);
   if (e.key === "ArrowLeft") go(-1);
 });
@@ -243,35 +290,61 @@ $("toggle").onclick = () => {
   sizeText();
 };
 
-// ---------- Download the edited PDF ----------
+// ---------- Download as PDF or PPT ----------
+async function finishedPage(n) {          // page + design + frames, as a picture
+  const p = await pdf.getPage(n);
+  const size = p.getViewport({ scale: 1 });
+  const viewport = p.getViewport({ scale: 2 });
+  const out = document.createElement("canvas");
+  out.width = viewport.width;
+  out.height = viewport.height;
+  const off = document.createElement("canvas");
+  off.width = out.width;
+  off.height = out.height;
+  await p.render({ canvasContext: off.getContext("2d"), viewport }).promise;
+  const c = out.getContext("2d");
+  decorate(c, off, n, await readText(p), Infinity);
+  for (const f of frames[n] || []) drawOnCanvas(c, f, out.width, out.height);
+  return { size, image: out.toDataURL("image/jpeg", 0.92) };
+}
+
 $("save").onclick = async () => {
   if (!pdf) return;
   $("status").textContent = "Preparing your PDF...";
   try {
     let doc;
     for (let n = 1; n <= pdf.numPages; n++) {
-      const p = await pdf.getPage(n);
-      const size = p.getViewport({ scale: 1 });
-      const viewport = p.getViewport({ scale: 2 });
-      const out = document.createElement("canvas");
-      out.width = viewport.width;
-      out.height = viewport.height;
-      const c = out.getContext("2d");
-      const off = document.createElement("canvas");
-      off.width = out.width;
-      off.height = out.height;
-      await p.render({ canvasContext: off.getContext("2d"), viewport }).promise;
-      decorate(c, off, n, await readText(p), Infinity);
-      for (const f of frames[n] || []) drawOnCanvas(c, f, out.width, out.height);
-
+      const { size, image } = await finishedPage(n);
       const format = [size.width, size.height];
       const way = size.width > size.height ? "landscape" : "portrait";
       if (!doc) doc = new jspdf.jsPDF({ unit: "pt", format, orientation: way });
       else doc.addPage(format, way);
-      doc.addImage(out.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, size.width, size.height);
+      doc.addImage(image, "JPEG", 0, 0, size.width, size.height);
     }
     doc.save("edited-slides.pdf");
     $("status").textContent = "Downloaded edited-slides.pdf";
+  } catch (err) {
+    $("status").textContent = "Download failed: " + err.message;
+  }
+};
+
+$("savePpt").onclick = async () => {
+  if (!pdf) return;
+  $("status").textContent = "Preparing your PPT...";
+  try {
+    const ppt = new PptxGenJS();
+    ppt.defineLayout({ name: "WIDE", width: 10, height: 5.625 });   // horizontal 16:9
+    ppt.layout = "WIDE";
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const { size, image } = await finishedPage(n);
+      const scale = Math.min(10 / size.width, 5.625 / size.height); // fit without stretching
+      const w = size.width * scale, h = size.height * scale;
+      const slide = ppt.addSlide();
+      slide.background = { color: "0B1220" };
+      slide.addImage({ data: image, x: (10 - w) / 2, y: (5.625 - h) / 2, w, h });
+    }
+    await ppt.writeFile({ fileName: "slides.pptx" });
+    $("status").textContent = "Downloaded slides.pptx";
   } catch (err) {
     $("status").textContent = "Download failed: " + err.message;
   }
@@ -453,6 +526,32 @@ $("stage").onpointermove = e => {
   $("dot").style.top = e.clientY - area.top + "px";
 };
 $("stage").onpointerleave = () => $("dot").style.display = "none";
+
+// ---------- Zoom ----------
+let zoom = 1;
+function setZoom(value) {
+  zoom = Math.min(Math.max(value, 0.5), 3);           // 50% to 300%
+  $("wrap").style.transform = `scale(${zoom})`;
+  if (zoom <= 1) $("wrap").style.transformOrigin = "50% 50%";
+}
+// while zoomed, the view follows your mouse or finger
+$("stage").addEventListener("pointermove", e => {
+  if (zoom <= 1 || e.buttons) return;                // hold still while dragging a frame
+  const area = $("stage").getBoundingClientRect();
+  const x = (e.clientX - area.left) / area.width * 100;
+  const y = (e.clientY - area.top) / area.height * 100;
+  $("wrap").style.transformOrigin = `${x}% ${y}%`;
+});
+$("zoomIn").onclick = () => setZoom(zoom + 0.25);
+$("zoomOut").onclick = () => setZoom(zoom - 0.25);
+canvas.ondblclick = () => setZoom(zoom === 1 ? 2 : 1);
+document.addEventListener("keydown", e => {
+  const t = e.target;
+  if (e.ctrlKey || e.metaKey || t.isContentEditable || t.tagName === "TEXTAREA") return;
+  if (e.key === "+" || e.key === "=") setZoom(zoom + 0.25);
+  if (e.key === "-") setZoom(zoom - 0.25);
+  if (e.key === "0") setZoom(1);
+});
 
 // ---------- Part 2: listen for a finger snap ----------
 $("mic").onclick = async () => {
